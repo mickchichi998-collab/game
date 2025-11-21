@@ -1,0 +1,591 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ball Jump Rush - Animated</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700;900&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg-color: #1a202c;
+            --text-color: #f7fafc;
+            --ball-color: #ff5722; /* Deep Orange */
+            --diamond-color: #00bcd4; /* Cyan */
+            --wall-color: #4a5568; /* Gray */
+            --ground-color: #38a169; /* Green */
+        }
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+            padding: 1rem;
+            transition: background-color 0.3s;
+        }
+        .game-container {
+            width: 100%;
+            max-width: 600px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+            border-radius: 16px;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            transition: transform 0.1s; /* For shake animation */
+        }
+        canvas {
+            background-color: #2d3748; /* Dark Blue-Gray */
+            display: block;
+            touch-action: manipulation;
+            border-bottom-left-radius: 16px;
+            border-bottom-right-radius: 16px;
+        }
+        .ui-panel {
+            background-color: #242a35;
+            padding: 1rem;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-top-left-radius: 16px;
+            border-top-right-radius: 16px;
+        }
+        .message-box {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background-color: rgba(0, 0, 0, 0.9);
+            padding: 3rem;
+            border-radius: 16px;
+            text-align: center;
+            z-index: 10;
+            box-shadow: 0 0 50px rgba(255, 87, 34, 0.7);
+            animation: fadeIn 0.3s ease-out;
+            max-width: 90%;
+        }
+        @keyframes fadeIn {
+            from { opacity: 0; }
+            to { opacity: 1; }
+        }
+        .restart-button {
+            padding: 0.75rem 2rem;
+            background: linear-gradient(135deg, #ff5722, #e64a19);
+            color: white;
+            font-weight: bold;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: transform 0.1s, box-shadow 0.1s;
+            box-shadow: 0 4px 15px rgba(255, 87, 34, 0.4);
+        }
+        .restart-button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 20px rgba(255, 87, 34, 0.6);
+        }
+        .restart-button:active {
+            transform: translateY(0);
+            box-shadow: 0 2px 10px rgba(255, 87, 34, 0.3);
+        }
+        .direction-arrow {
+            font-size: 1.5rem;
+            margin-left: 0.5rem;
+            transition: color 0.1s ease-in-out;
+        }
+        .left { color: var(--ball-color); }
+        .right { color: var(--diamond-color); }
+
+        /* Screen Shake Animation */
+        .shake {
+            animation: shake 0.3s cubic-bezier(.36,.07,.19,.97) both;
+            transform: translate3d(0, 0, 0);
+        }
+        @keyframes shake {
+            10%, 90% { transform: translate3d(-1px, 0, 0); }
+            20%, 80% { transform: translate3d(2px, 0, 0); }
+            30%, 50%, 70% { transform: translate3d(-4px, 0, 0); }
+            40%, 60% { transform: translate3d(4px, 0, 0); }
+        }
+    </style>
+</head>
+<body>
+
+<div class="game-container">
+    <div class="ui-panel">
+        <h1 class="text-xl font-extrabold text-white">Ball Jump Rush</h1>
+        <div class="flex items-center text-lg font-bold">
+            Score: <span id="scoreDisplay" class="ml-2 text-yellow-300">0</span>
+            <span id="directionIndicator" class="direction-arrow"></span>
+        </div>
+    </div>
+    <canvas id="gameCanvas"></canvas>
+</div>
+
+<script type="module">
+    // --- FIREBASE SETUP (Omitted for single-player game state) ---
+    // The Firebase logic remains commented out as requested for single-player high scores.
+
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const scoreDisplay = document.getElementById('scoreDisplay');
+    const directionIndicator = document.getElementById('directionIndicator');
+    const gameContainer = document.querySelector('.game-container');
+
+    // Constants
+    const GRAVITY = 0.8;
+    const JUMP_VELOCITY = -18;
+    const MAX_SCROLL_SPEED = 10;
+    const BASE_SCROLL_SPEED = 4;
+    const WALL_WIDTH = 30;
+    const GROUND_HEIGHT = 40;
+    const BALL_RADIUS = 15;
+    const MIN_GAP_WIDTH = 250;
+    const MAX_GAP_WIDTH = 450;
+    const OBSTACLE_SPACING = 300; // Min space between objects
+    const MAX_WALL_HEIGHT = 120; // New max height for walls in later missions
+    const INITIAL_MAX_WALL_HEIGHT = 80;
+
+    // Game State
+    let ball = {};
+    let obstacles = [];
+    let diamonds = [];
+    let particles = []; // For diamond collection animation
+    let score = 0;
+    let direction = 1; // 1 = Right, -1 = Left
+    let scrollSpeed = BASE_SCROLL_SPEED;
+    let lastObstacleX = 0;
+    let isGameOver = false;
+    let animationFrameId;
+    let missionLevel = 0; // Tracks difficulty/missions
+    let shakeDuration = 0; // For screen shake effect
+    let directionPulse = 0; // For visual direction change pulse
+
+    // Helper functions for drawing
+    function drawBall() {
+        ctx.save();
+        
+        // Apply Direction Change Pulse Animation
+        if (directionPulse > 0) {
+            const pulseScale = 1 + 0.1 * (directionPulse / 10);
+            ctx.translate(ball.x, ball.y);
+            ctx.scale(pulseScale, pulseScale);
+            ctx.translate(-ball.x, -ball.y);
+        }
+
+        // Apply Squash and Stretch Animation
+        const scaleY = ball.scaleY;
+        const scaleX = 1 / scaleY;
+        const radiusY = BALL_RADIUS * scaleY;
+        const radiusX = BALL_RADIUS * scaleX;
+
+        ctx.beginPath();
+        // Use an ellipse to draw the squashed/stretched ball
+        ctx.ellipse(ball.x, ball.y, radiusX, radiusY, 0, 0, Math.PI * 2);
+
+        // Ball style
+        ctx.fillStyle = 'var(--ball-color)';
+        ctx.shadowColor = 'rgba(255, 87, 34, 0.8)';
+        ctx.shadowBlur = 10;
+        ctx.fill();
+        ctx.shadowBlur = 0;
+        ctx.closePath();
+
+        ctx.restore();
+    }
+
+    function drawGround() {
+        ctx.fillStyle = 'var(--ground-color)';
+        ctx.fillRect(0, canvas.height - GROUND_HEIGHT, canvas.width, GROUND_HEIGHT);
+    }
+
+    function drawWall(wall) {
+        ctx.fillStyle = 'var(--wall-color)';
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.5)';
+        ctx.shadowBlur = 8;
+        ctx.fillRect(wall.x, wall.y, wall.w, wall.h);
+        ctx.shadowBlur = 0;
+    }
+
+    function drawDiamond(diamond) {
+        // Simple diamond shape
+        ctx.beginPath();
+        ctx.moveTo(diamond.x, diamond.y - 10);
+        ctx.lineTo(diamond.x + 10, diamond.y);
+        ctx.lineTo(diamond.x, diamond.y + 10);
+        ctx.lineTo(diamond.x - 10, diamond.y);
+        ctx.closePath();
+
+        ctx.fillStyle = 'var(--diamond-color)';
+        ctx.shadowColor = 'rgba(0, 188, 212, 0.7)';
+        ctx.shadowBlur = 10;
+        ctx.fill();
+        ctx.shadowBlur = 0;
+
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+    }
+
+    function drawParticles() {
+        for (let i = particles.length - 1; i >= 0; i--) {
+            const p = particles[i];
+            p.x += p.vx;
+            p.y += p.vy;
+            p.alpha -= 0.05;
+
+            if (p.alpha <= 0) {
+                particles.splice(i, 1);
+                continue;
+            }
+
+            ctx.fillStyle = `rgba(${p.color.r}, ${p.color.g}, ${p.color.b}, ${p.alpha})`;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+            ctx.fill();
+        }
+    }
+
+    function createParticles(x, y, count, color) {
+        for (let i = 0; i < count; i++) {
+            particles.push({
+                x: x,
+                y: y,
+                vx: (Math.random() - 0.5) * 4,
+                vy: (Math.random() - 0.5) * 4,
+                r: Math.random() * 4 + 1,
+                alpha: 1,
+                color: color
+            });
+        }
+    }
+
+    // Dynamic sizing for responsiveness
+    function resizeCanvas() {
+        const rect = gameContainer.getBoundingClientRect();
+        canvas.width = rect.width;
+        // Maintain a good aspect ratio
+        canvas.height = Math.min(window.innerHeight * 0.7, canvas.width * 0.7);
+        // Recalculate ball initial position on resize
+        ball.groundY = canvas.height - BALL_RADIUS - GROUND_HEIGHT;
+        if (!isGameOver) {
+             ball.y = ball.groundY;
+        }
+    }
+
+    function initGame() {
+        // Reset state
+        score = 0;
+        isGameOver = false;
+        obstacles = [];
+        diamonds = [];
+        particles = [];
+        lastObstacleX = 0;
+        direction = 1;
+        scrollSpeed = BASE_SCROLL_SPEED;
+        missionLevel = 0;
+        shakeDuration = 0;
+        directionPulse = 0;
+
+        // Initialize ball with animation properties
+        ball = {
+            x: canvas.width / 4,
+            y: 0,
+            vy: 0,
+            groundY: 0,
+            autoJumpTimer: 0,
+            autoJumpInterval: 1800,
+            scaleY: 1, // 1 = normal, < 1 = squashed, > 1 = stretched
+            isJumping: false
+        };
+
+        resizeCanvas();
+
+        // Clear any previous message box
+        const messageBox = document.querySelector('.message-box');
+        if (messageBox) messageBox.remove();
+
+        // Start initial generation
+        lastObstacleX = canvas.width;
+        generateSegment(true);
+
+        if (!animationFrameId) {
+            gameLoop();
+        }
+    }
+
+    // Mission and Obstacle Generation Logic
+    function getWallHeight() {
+        const maxH = missionLevel >= 1 ? MAX_WALL_HEIGHT : INITIAL_MAX_WALL_HEIGHT;
+        return Math.floor(Math.random() * (maxH - 40)) + 40; // Height between 40 and maxH
+    }
+
+    function generateSegment(isInitial = false) {
+        const lastX = lastObstacleX;
+
+        if (isInitial) {
+            lastObstacleX += canvas.width * 1.5;
+            return;
+        }
+
+        // Randomly select type, increasing variety based on mission
+        let segmentType = Math.floor(Math.random() * (missionLevel >= 1 ? 4 : 3)); // 0:Wall, 1:Gap/Wall, 2:Diamond, 3:DoubleWall (Mission 1+)
+
+        const wallHeight = getWallHeight();
+        const wallX = lastX + OBSTACLE_SPACING + Math.random() * 50;
+
+        if (segmentType === 0) {
+            // Standard Wall
+            obstacles.push({ x: wallX, y: canvas.height - GROUND_HEIGHT - wallHeight, w: WALL_WIDTH, h: wallHeight, type: 'wall' });
+            lastObstacleX = wallX + WALL_WIDTH;
+
+        } else if (segmentType === 1) {
+            // Wall + Gap Combination
+             const wall1Height = getWallHeight();
+             obstacles.push({ x: wallX, y: canvas.height - GROUND_HEIGHT - wall1Height, w: WALL_WIDTH, h: wall1Height, type: 'wall' });
+
+            // Hole/Gap after the wall
+            const gapWidth = Math.floor(Math.random() * (MAX_GAP_WIDTH - MIN_GAP_WIDTH + 1)) + MIN_GAP_WIDTH;
+            lastObstacleX = wallX + WALL_WIDTH + gapWidth;
+
+        } else if (segmentType === 2) {
+            // Diamond spawn
+            const diamondX = wallX;
+            const diamondY = canvas.height - GROUND_HEIGHT - BALL_RADIUS - 50 - (Math.random() * 80); // Floating
+
+            diamonds.push({ x: diamondX, y: diamondY, r: 8 });
+            lastObstacleX = diamondX + OBSTACLE_SPACING;
+        } else if (segmentType === 3 && missionLevel >= 1) {
+             // Mission 1+ Double Wall: A short wall followed by a gap and a higher wall
+             const shortWallH = 50;
+             const highWallH = getWallHeight();
+             const gapBetween = 50 + Math.random() * 50;
+
+             // Wall 1 (Short)
+             obstacles.push({ x: wallX, y: canvas.height - GROUND_HEIGHT - shortWallH, w: WALL_WIDTH, h: shortWallH, type: 'wall' });
+
+             // Wall 2 (High)
+             const wall2X = wallX + WALL_WIDTH + gapBetween;
+             obstacles.push({ x: wall2X, y: canvas.height - GROUND_HEIGHT - highWallH, w: WALL_WIDTH, h: highWallH, type: 'wall' });
+
+             lastObstacleX = wall2X + WALL_WIDTH;
+        }
+
+        lastObstacleX += OBSTACLE_SPACING;
+    }
+
+    // Input Handling (Click/Tap to change direction)
+    function handleInput() {
+        if (isGameOver) {
+            initGame();
+            return;
+        }
+        direction *= -1; // Toggle direction
+        directionPulse = 10; // Start pulse animation
+    }
+
+    canvas.addEventListener('click', handleInput);
+    canvas.addEventListener('touchstart', (e) => {
+        e.preventDefault();
+        handleInput();
+    });
+
+    // Game Logic
+    function update(deltaTime) {
+        if (isGameOver) return;
+
+        // --- Missions Update ---
+        if (score >= 10 && missionLevel < 1) {
+            missionLevel = 1;
+            scrollSpeed = 5; // Permanent speed increase
+            ball.autoJumpInterval = 1700; // Faster jumps
+            console.log("Mission 1 Complete: Speed and Difficulty increased!");
+        }
+        if (score >= 25 && missionLevel < 2) {
+            missionLevel = 2;
+            scrollSpeed = 6;
+            ball.autoJumpInterval = 1600;
+            console.log("Mission 2 Complete: Max speed increased, walls are higher!");
+        }
+
+        // 1. Update Direction Indicator and Pulse
+        directionIndicator.innerHTML = direction === 1 ? '&#9654;' : '&#9664;';
+        directionIndicator.className = 'direction-arrow ' + (direction === 1 ? 'right' : 'left');
+        if (directionPulse > 0) directionPulse--;
+
+        // 2. Update Ball Position (Gravity)
+        ball.vy += GRAVITY;
+        ball.y += ball.vy;
+
+        // 3. Ground Collision & Auto-Jump & Animation
+        if (ball.y >= ball.groundY) {
+            ball.y = ball.groundY;
+            ball.vy = 0;
+            ball.isJumping = false;
+
+            // Squash animation when landing
+            if (ball.scaleY < 1) {
+                ball.scaleY = Math.min(1, ball.scaleY + 0.1); // Return to normal
+            }
+
+            // Auto-Jump Logic
+            ball.autoJumpTimer += deltaTime;
+            if (ball.autoJumpTimer >= ball.autoJumpInterval) {
+                ball.vy = JUMP_VELOCITY;
+                ball.autoJumpTimer = 0;
+                ball.isJumping = true;
+                ball.scaleY = 0.8; // Squash before launch
+
+                // Gradual speed increase (on top of mission increases)
+                scrollSpeed = Math.min(MAX_SCROLL_SPEED, scrollSpeed + 0.005);
+            }
+        }
+
+        // Stretch animation when mid-air
+        if (ball.isJumping) {
+             ball.scaleY = Math.max(0.7, 1 + ball.vy * 0.03); // Stretch based on vertical speed
+        } else if (ball.scaleY < 1) {
+            // Release squash when off the ground but not jumping (e.g., falling into gap)
+            ball.scaleY = Math.min(1, ball.scaleY + 0.05);
+        }
+
+        // 4. Update Obstacles and Diamonds (Scrolling)
+        const scrollAmount = direction * scrollSpeed;
+        lastObstacleX -= scrollAmount;
+
+        obstacles.forEach(obj => obj.x -= scrollAmount);
+        diamonds.forEach(obj => obj.x -= scrollAmount);
+
+        // Remove off-screen objects
+        obstacles = obstacles.filter(obj => obj.x + obj.w > 0 && obj.x < canvas.width * 2);
+        diamonds = diamonds.filter(obj => obj.x + 20 > 0 && obj.x < canvas.width * 2);
+
+        // 5. Generate new segments
+        if (lastObstacleX < canvas.width + OBSTACLE_SPACING * 2) {
+            generateSegment();
+        }
+
+        // 6. Collision Detection (Walls)
+        for (let i = 0; i < obstacles.length; i++) {
+            const wall = obstacles[i];
+            if (
+                ball.x + BALL_RADIUS > wall.x &&
+                ball.x - BALL_RADIUS < wall.x + wall.w &&
+                ball.y + BALL_RADIUS * ball.scaleY > wall.y && // Use scaled height for collision
+                ball.y - BALL_RADIUS * ball.scaleY < wall.y + wall.h
+            ) {
+                // Wall collision - Game Over
+                gameOver();
+                return;
+            }
+        }
+
+        // 7. Collision Detection (Diamonds)
+        for (let i = diamonds.length - 1; i >= 0; i--) {
+            const diamond = diamonds[i];
+            const dx = ball.x - diamond.x;
+            const dy = ball.y - diamond.y;
+            const distance = Math.sqrt(dx * dx + dy * dy);
+
+            if (distance < BALL_RADIUS + diamond.r) {
+                // Diamond collected
+                score++;
+                scoreDisplay.textContent = score;
+
+                // Create particle burst animation
+                createParticles(diamond.x, diamond.y, 15, { r: 0, g: 188, b: 212 });
+
+                diamonds.splice(i, 1);
+            }
+        }
+
+        // 8. Update Particles
+        drawParticles();
+
+        // 9. Screen Shake Update
+        if (shakeDuration > 0) {
+            shakeDuration--;
+            const xOffset = Math.sin(shakeDuration * 0.8) * shakeDuration * 0.5;
+            gameContainer.style.transform = `translateX(${xOffset}px)`;
+            if (shakeDuration === 0) {
+                 gameContainer.style.transform = '';
+            }
+        }
+    }
+
+    function draw() {
+        // Clear canvas
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        // Draw ground
+        drawGround();
+
+        // Draw Obstacles
+        obstacles.forEach(drawWall);
+
+        // Draw Diamonds
+        diamonds.forEach(drawDiamond);
+
+        // Draw Ball (drawn last to be on top)
+        drawBall();
+
+        // Draw Particles (drawn on top of everything)
+        drawParticles();
+    }
+
+    // Main Game Loop
+    let lastTime = 0;
+    function gameLoop(currentTime) {
+        if (isGameOver) {
+            cancelAnimationFrame(animationFrameId);
+            animationFrameId = null;
+            return;
+        }
+
+        const deltaTime = currentTime - lastTime;
+        lastTime = currentTime;
+
+        update(deltaTime);
+        draw();
+
+        animationFrameId = requestAnimationFrame(gameLoop);
+    }
+
+    function gameOver() {
+        isGameOver = true;
+        cancelAnimationFrame(animationFrameId);
+        animationFrameId = null;
+
+        // Trigger screen shake animation
+        shakeDuration = 30; // 30 frames of shaking
+
+        // Show Game Over message box
+        const messageBox = document.createElement('div');
+        messageBox.className = 'message-box';
+        messageBox.innerHTML = `
+            <h2 class="text-4xl font-black mb-4 text-red-400">GAME OVER!</h2>
+            <p class="text-xl mb-6">Final Score: <span class="text-yellow-300 font-extrabold">${score}</span></p>
+            <button class="restart-button">Play Again</button>
+        `;
+        document.body.appendChild(messageBox);
+
+        messageBox.querySelector('.restart-button').addEventListener('click', () => {
+            messageBox.remove();
+            initGame();
+            gameLoop(0);
+        });
+    }
+
+    // Initialize and Start
+    window.addEventListener('resize', resizeCanvas);
+    window.onload = () => {
+        initGame();
+        // Start loop after initial setup
+        animationFrameId = requestAnimationFrame(gameLoop);
+    };
+
+</script>
+</body>
+</html>
